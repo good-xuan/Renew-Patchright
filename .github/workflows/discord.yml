@@ -1,0 +1,74 @@
+name: Discord Login
+
+on:
+  schedule:
+    - cron: "0 22 2 2 *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: 安装依赖与 Patchright Chrome
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri
+          pip install -r requirements.txt
+          patchright install chrome
+
+      - name: 启动 Xray 本地代理（可选）
+        env:
+          # 优先使用本站点专属代理，留空则回退到全局 NODE_LINK，都留空则直连
+          NODE_LINK: ${{ secrets.DISCORD_NODE_LINK || secrets.NODE_LINK }}
+          XRAY_VERSION: ${{ vars.XRAY_VERSION }}
+        run: python3 scripts/start_xray_proxy.py
+
+      - name: 运行 discord.py
+        env:
+          DISCORD_EMAIL: ${{ secrets.DISCORD_EMAIL }}
+          DISCORD_PASSWORD: ${{ secrets.DISCORD_PASSWORD }}
+          DISCORD_LOGIN_URL: ${{ vars.DISCORD_LOGIN_URL }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          IS_PROXY: ${{ env.IS_PROXY || 'false' }}
+          PROXY_SERVER: ${{ env.PROXY_SERVER }}
+          PRINT_EXIT_IP: ${{ vars.PRINT_EXIT_IP }}
+          WEBGL_SPOOF: ${{ vars.WEBGL_SPOOF }}
+          TG_USE_PROXY: ${{ vars.TG_USE_PROXY }}
+        run: |
+          xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" python3 discord.py
+
+      - name: 停止 Xray 并清理临时文件
+        if: always()
+        run: |
+          if [ -f .xray_tmp/xray.pid ]; then
+            kill "$(cat .xray_tmp/xray.pid)" 2>/dev/null || true
+          fi
+          rm -rf .xray_tmp
+
+      - name: 上传调试截图（仅失败时）
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: discord-screenshots
+          path: |
+            *.png
+            /tmp/*.png
+          retention-days: 7
+          if-no-files-found: ignore
